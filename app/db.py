@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -607,8 +608,9 @@ def _seed_field_review_rows(
             continue
         raw_name = str(item.get("field_name", "")).strip().lower()
         normalized_name = "_".join(raw_name.replace("-", " ").split())
+        normalized_name = re.sub(r"[^a-z0-9_]+", "_", normalized_name).strip("_")
         canonical = aliases.get(normalized_name, normalized_name)
-        if canonical:
+        if canonical and len(canonical) <= 80:
             by_key[canonical] = item
 
     primary_keys = (

@@ -23,7 +23,7 @@
 
 **Exit criteria:** fixtures for PO, certificate, dispatch note and goods receipt can be ingested without overwriting originals; every accepted field can be traced to a source location.
 
-## Stage 2 — Operational evidence graph and identity reconciliation
+## Stage 1B — Human verification and controlled evidence promotion\n\n- Side-by-side reviewer screen linking each extracted field to its source location.\n- Accept/correct/reject workflow with reviewer identity, role, timestamp and rationale.\n- Keep rejected/uncertain fields out of operational evidence.\n- Only accepted fields enter the evidence graph and deterministic reconciliation.\n\n**Exit criteria:** an audit-backed reviewer action promotes only accepted source-backed fields.\n\n## Stage 2 — Operational evidence graph and identity reconciliation
 
 - PostgreSQL schema for organisations, parties, products/materials, orders, certificates, shipments, dispatches, receipts and evidence relationships.
 - Stable organisation and entity identifiers; support GS1/EPCIS and standards mappings where applicable.

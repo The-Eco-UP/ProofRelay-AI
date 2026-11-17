@@ -113,7 +113,7 @@ def draft_proof_request(
         expires_at: ISO-8601 expiry with timezone, e.g. 2026-11-20T18:00:00+05:30.
     """
     tenant_id, user_id = _identity(tool_context)
-    request_id = db.create_proof_request(
+    request_id, reused = db.create_proof_request(
         tenant_id=tenant_id,
         case_id=case_id,
         recipient_org=recipient_organisation,
@@ -124,10 +124,15 @@ def draft_proof_request(
     )
     return {
         "request_id": request_id,
-        "status": "draft",
+        "status": "existing_draft_reused" if reused else "draft",
         "recipient_organisation": recipient_organisation,
         "requested_fields": requested_fields,
-        "message": "Draft created. An authorised user must review and send it.",
+        "message": (
+            "An identical pending draft already exists; it was reused to prevent a duplicate. "
+            "An authorised user must review and send it."
+            if reused
+            else "Draft created. An authorised user must review and send it."
+        ),
     }
 
 
@@ -156,6 +161,31 @@ def prepare_approval_packet(
         "approval_packet_id": request_id,
         "status": "awaiting_human_review",
         "message": "Packet prepared. No approval or operational change has occurred.",
+    }
+
+
+def list_case_intake_documents(case_id: str, tool_context: ToolContext) -> dict[str, Any]:
+    """List source files uploaded to the intake register for a case.
+
+    Extracted fields are provisional and must be checked against the preserved original.
+    These files are not yet added to the operational evidence graph or reconciliation.
+
+    Args:
+        case_id: The case reference, for example PR-000184.
+    """
+    tenant_id, _ = _identity(tool_context)
+    case = db.get_case(tenant_id, case_id)
+    if not case:
+        return {"error": "Case not found for the authenticated organisation."}
+    documents = db.get_uploaded_documents(tenant_id, case_id)
+    return {
+        "case_id": case_id,
+        "documents": documents,
+        "count": len(documents),
+        "important_limit": (
+            "Uploaded files and Gemini-extracted fields remain unverified and are not "
+            "used by operational reconciliation until an authorised human review step exists."
+        ),
     }
 
 

@@ -783,7 +783,9 @@ def review_document_field(
         saved = conn.execute(
             """SELECT * FROM document_field_reviews WHERE id=?""", (row["id"],)
         ).fetchone()
-        return _document_field_review_public(saved)
+        result = _document_field_review_public(saved)
+        result["document_review_status"] = document_status
+        return result
 
 
 def get_document_review_events(

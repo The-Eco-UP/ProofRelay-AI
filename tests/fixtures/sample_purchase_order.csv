@@ -1,0 +1,7 @@
+Document Type,Field,Value
+Purchase Order,Document Reference,PO-REV-C
+Purchase Order,Revision,C
+Purchase Order,Material ID,MAT-2045
+Purchase Order,Quantity,1200
+Purchase Order,Quantity Unit,kg
+Purchase Order,Buyer,eco-up-buyer

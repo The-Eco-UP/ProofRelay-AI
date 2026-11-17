@@ -216,7 +216,7 @@ def create_proof_request(
     purpose: str,
     expires_at: str,
     created_by: str,
-) -> int:
+) -> tuple[int, bool]:
     if not requested_fields or len(requested_fields) > 10:
         raise ValueError("Provide between 1 and 10 specific requested fields.")
     cleaned_fields = [field.strip() for field in requested_fields if field.strip()]
@@ -263,7 +263,7 @@ def create_proof_request(
                     json.dumps({"request_id": request_id, "recipient_org": recipient_org}),
                 ),
             )
-            return request_id
+            return request_id, True
 
         cur = conn.execute(
             """INSERT INTO proof_requests
@@ -293,7 +293,7 @@ def create_proof_request(
                 json.dumps({"request_id": request_id, "recipient_org": recipient_org}),
             ),
         )
-        return request_id
+        return request_id, False
 
 
 def create_approval_packet(

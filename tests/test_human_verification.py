@@ -149,3 +149,29 @@ def test_review_is_tenant_scoped(tmp_path, monkeypatch):
     db.init_db()
     create_reviewable_document()
     assert db.get_document_review("another-tenant", "PR-000184", "review-doc-1") is None
+
+
+def test_startup_backfill_restores_review_rows_for_legacy_upload(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "legacy-review.sqlite"))
+    db.init_db()
+    create_reviewable_document()
+
+    # Simulate a document upload created by the prior version before review rows existed.
+    with sqlite3.connect(db.DB_PATH) as conn:
+        conn.execute(
+            "DELETE FROM document_field_reviews WHERE document_id=?",
+            ("review-doc-1",),
+        )
+    assert db.get_document_review(db.DEMO_TENANT, "PR-000184", "review-doc-1")["fields"] == []
+
+    db._backfill_existing_document_reviews()
+
+    record = db.get_document_review(db.DEMO_TENANT, "PR-000184", "review-doc-1")
+    assert record is not None
+    fields = {field["field_key"]: field for field in record["fields"]}
+    assert fields["document_reference"]["raw_value"] == "PO-REV-C"
+    assert fields["document_reference"]["decision_status"] == "pending"
+    assert fields["revision"]["source_location"] == "CSV!C3"

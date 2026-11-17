@@ -1,0 +1,27 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local databases and runtime artefacts
+*.db
+*.sqlite
+*.sqlite3
+artifacts/
+logs/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,306 @@
+"""Small SQLite repository for the local ProofRelay prototype.
+
+Production should use PostgreSQL/Cloud SQL and object storage for source files.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+DB_PATH = os.getenv("PROOFRELAY_DB_PATH", "./proofrelay.db")
+DEMO_TENANT = "eco-up-demo"
+
+
+def _connect() -> sqlite3.Connection:
+    path = Path(DB_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db() -> None:
+    with _connect() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cases (
+                tenant_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL,
+                expected_quantity_kg REAL,
+                PRIMARY KEY (tenant_id, case_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS evidence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                evidence_type TEXT NOT NULL,
+                document_ref TEXT NOT NULL,
+                revision TEXT,
+                quantity_kg REAL,
+                source_org TEXT NOT NULL,
+                source_status TEXT NOT NULL DEFAULT 'provided_not_independently_verified',
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                FOREIGN KEY (tenant_id, case_id)
+                    REFERENCES cases(tenant_id, case_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS proof_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                recipient_org TEXT NOT NULL,
+                requested_fields_json TEXT NOT NULL,
+                purpose TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'draft',
+                created_by TEXT NOT NULL,
+                FOREIGN KEY (tenant_id, case_id)
+                    REFERENCES cases(tenant_id, case_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS approval_packets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                proposed_action TEXT NOT NULL,
+                rationale TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'awaiting_human_review',
+                created_by TEXT NOT NULL,
+                FOREIGN KEY (tenant_id, case_id)
+                    REFERENCES cases(tenant_id, case_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS audit_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                details_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
+
+        # Seed once for the local demo. No business action is executed.
+        exists = conn.execute(
+            "SELECT 1 FROM cases WHERE tenant_id=? AND case_id=?",
+            (DEMO_TENANT, "PR-000184"),
+        ).fetchone()
+        if not exists:
+            conn.execute(
+                "INSERT INTO cases VALUES (?, ?, ?, ?, ?)",
+                (
+                    DEMO_TENANT,
+                    "PR-000184",
+                    "Battery material receipt — MAT-2045",
+                    "open_exception",
+                    1200.0,
+                ),
+            )
+            rows = [
+                ("purchase_order", "PO-REV-C", "C", 1200.0, "eco-up-buyer"),
+                ("supplier_certificate", "CERT-REV-B", "B", 1200.0, "supplier-L-0087"),
+                ("dispatch_note", "L-0087", None, 1200.0, "carrier-C-104"),
+                ("goods_receipt", "GRN-L-0087", None, 1192.0, "eco-up-warehouse"),
+            ]
+            conn.executemany(
+                """INSERT INTO evidence
+                   (tenant_id, case_id, evidence_type, document_ref, revision,
+                    quantity_kg, source_org)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [(DEMO_TENANT, "PR-000184", *row) for row in rows],
+            )
+            conn.execute(
+                """INSERT INTO audit_events
+                   (tenant_id, case_id, actor, event_type, details_json)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    DEMO_TENANT,
+                    "PR-000184",
+                    "system",
+                    "demo_case_seeded",
+                    json.dumps({"source": "deck demonstration scenario"}),
+                ),
+            )
+
+
+def _case_row(conn: sqlite3.Connection, tenant_id: str, case_id: str):
+    return conn.execute(
+        "SELECT * FROM cases WHERE tenant_id=? AND case_id=?",
+        (tenant_id, case_id),
+    ).fetchone()
+
+
+def get_case(tenant_id: str, case_id: str) -> dict[str, Any] | None:
+    with _connect() as conn:
+        row = _case_row(conn, tenant_id, case_id)
+        if not row:
+            return None
+        evidence = conn.execute(
+            """SELECT evidence_type, document_ref, revision, quantity_kg,
+                      source_org, source_status
+               FROM evidence WHERE tenant_id=? AND case_id=? ORDER BY id""",
+            (tenant_id, case_id),
+        ).fetchall()
+        return {
+            "case_id": row["case_id"],
+            "title": row["title"],
+            "status": row["status"],
+            "expected_quantity_kg": row["expected_quantity_kg"],
+            "evidence": [dict(item) for item in evidence],
+        }
+
+
+def get_evidence(tenant_id: str, case_id: str) -> list[dict[str, Any]]:
+    with _connect() as conn:
+        if not _case_row(conn, tenant_id, case_id):
+            raise ValueError("Case not found for the authenticated tenant.")
+        rows = conn.execute(
+            """SELECT evidence_type, document_ref, revision, quantity_kg,
+                      source_org, source_status
+               FROM evidence WHERE tenant_id=? AND case_id=? ORDER BY id""",
+            (tenant_id, case_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def write_audit_event(
+    tenant_id: str, case_id: str, actor: str, event_type: str, details: dict[str, Any]
+) -> None:
+    with _connect() as conn:
+        if not _case_row(conn, tenant_id, case_id):
+            raise ValueError("Case not found for the authenticated tenant.")
+        conn.execute(
+            """INSERT INTO audit_events
+               (tenant_id, case_id, actor, event_type, details_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (tenant_id, case_id, actor, event_type, json.dumps(details)),
+        )
+
+
+def create_proof_request(
+    tenant_id: str,
+    case_id: str,
+    recipient_org: str,
+    requested_fields: list[str],
+    purpose: str,
+    expires_at: str,
+    created_by: str,
+) -> int:
+    if not requested_fields or len(requested_fields) > 10:
+        raise ValueError("Provide between 1 and 10 specific requested fields.")
+    cleaned_fields = [field.strip() for field in requested_fields if field.strip()]
+    if len(cleaned_fields) != len(requested_fields) or len(set(cleaned_fields)) != len(cleaned_fields):
+        raise ValueError("Requested fields must be non-empty and unique.")
+    if not recipient_org.strip() or not purpose.strip() or not expires_at.strip():
+        raise ValueError("Recipient, purpose and expiry are required.")
+    try:
+        expiry = datetime.fromisoformat(expires_at)
+    except ValueError as exc:
+        raise ValueError("Expiry must be a valid ISO-8601 datetime.") from exc
+    if expiry.tzinfo is None or expiry.utcoffset() is None:
+        raise ValueError("Expiry must include a timezone offset.")
+    if expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+        raise ValueError("Expiry must be in the future.")
+    with _connect() as conn:
+        if not _case_row(conn, tenant_id, case_id):
+            raise ValueError("Case not found for the authenticated tenant.")
+        cur = conn.execute(
+            """INSERT INTO proof_requests
+               (tenant_id, case_id, recipient_org, requested_fields_json,
+                purpose, expires_at, status, created_by)
+               VALUES (?, ?, ?, ?, ?, ?, 'draft', ?)""",
+            (
+                tenant_id,
+                case_id,
+                recipient_org.strip(),
+                json.dumps(cleaned_fields),
+                purpose.strip(),
+                expires_at.strip(),
+                created_by,
+            ),
+        )
+        request_id = int(cur.lastrowid)
+        conn.execute(
+            """INSERT INTO audit_events
+               (tenant_id, case_id, actor, event_type, details_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                tenant_id,
+                case_id,
+                created_by,
+                "proof_request_drafted",
+                json.dumps({"request_id": request_id, "recipient_org": recipient_org}),
+            ),
+        )
+        return request_id
+
+
+def create_approval_packet(
+    tenant_id: str,
+    case_id: str,
+    proposed_action: str,
+    rationale: str,
+    created_by: str,
+) -> int:
+    if not proposed_action.strip() or not rationale.strip():
+        raise ValueError("Proposed action and rationale are required.")
+    with _connect() as conn:
+        if not _case_row(conn, tenant_id, case_id):
+            raise ValueError("Case not found for the authenticated tenant.")
+        cur = conn.execute(
+            """INSERT INTO approval_packets
+               (tenant_id, case_id, proposed_action, rationale, status, created_by)
+               VALUES (?, ?, ?, ?, 'awaiting_human_review', ?)""",
+            (tenant_id, case_id, proposed_action, rationale, created_by),
+        )
+        packet_id = int(cur.lastrowid)
+        conn.execute(
+            """INSERT INTO audit_events
+               (tenant_id, case_id, actor, event_type, details_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                tenant_id,
+                case_id,
+                created_by,
+                "approval_packet_prepared",
+                json.dumps({"packet_id": packet_id}),
+            ),
+        )
+        return packet_id
+
+
+def get_audit_trail(tenant_id: str, case_id: str) -> list[dict[str, Any]] | None:
+    """Return audit events for a tenant-owned case; None means case not found."""
+    with _connect() as conn:
+        if not _case_row(conn, tenant_id, case_id):
+            return None
+        rows = conn.execute(
+            """SELECT actor, event_type, details_json, created_at
+               FROM audit_events
+               WHERE tenant_id=? AND case_id=?
+               ORDER BY id""",
+            (tenant_id, case_id),
+        ).fetchall()
+        return [
+            {
+                "actor": row["actor"],
+                "event_type": row["event_type"],
+                "details": json.loads(row["details_json"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+
+init_db()

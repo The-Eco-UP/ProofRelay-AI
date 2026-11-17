@@ -47,33 +47,44 @@ Clone the repository:
 git clone https://github.com/Axis591/ProofRelay-AI.git
 cd ProofRelay-AI
 
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\\Scripts\\Activate.ps1
+python3 -m venv .venv
+source .venv/bin/activate        # macOS/Linux
+# Windows PowerShell: .venv\\Scripts\\Activate.ps1
 
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-cp .env.example .env
+
+# Keep your secret in ignored app/.env, never in a committed file.
+cp .env.example app/.env
+nano app/.env
 ```
 
-Edit `.env` and add your Gemini API key:
+In `app/.env`, replace the placeholder with your Gemini API key:
 
 ```env
-GOOGLE_API_KEY=your_real_key_here
+GOOGLE_API_KEY=your_new_key_here
 PROOFRELAY_LIVE_MODEL=gemini-3.8-live
 PROOFRELAY_VOICE_NAME=Kore
 DEMO_MODE=true
 PROOFRELAY_DB_PATH=./proofrelay.db
 ```
 
-Keep the API key on the Python server. Never place it in browser JavaScript, source code, GitHub Actions logs or a committed file. For deployment, store it as a platform secret.
+Keep the API key on the Python server. Never place it in browser JavaScript, source code, GitHub Actions logs or a committed file. The `.gitignore` excludes `.env` files. For deployment, store the key as a platform secret.
 
-Launch the ADK developer interface:
+Set the CA bundle for local audio/video testing:
 
 ```bash
-adk web .
+export SSL_CERT_FILE="$(python -m certifi)"
 ```
 
-Open the local URL printed by ADK, select the `app` agent, allow microphone access and test with spoken instructions. The ADK web interface is a development/test interface, not the final production portal.
+Launch ADK from the agent package directory:
+
+```bash
+cd app
+adk web
+```
+
+Open the local URL printed by ADK, select the ProofRelay agent, allow microphone access and test with spoken instructions. The ADK web interface is for development and debugging, not the final production application.
 
 ## 2. Voice demo script
 

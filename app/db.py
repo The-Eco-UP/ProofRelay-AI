@@ -402,6 +402,42 @@ def create_uploaded_document(
             (tenant_id, case_id, sha256),
         ).fetchone()
         if existing:
+            existing_id = existing["document_id"]
+            # A duplicate source can be retried after a transient extraction failure.
+            # Never overwrite a previously successful extraction or human review status.
+            if existing["extraction_status"] == "failed" and extraction_status == "extracted":
+                conn.execute(
+                    """UPDATE uploaded_documents
+                       SET extraction_status='extracted',
+                           extracted_document_json=?,
+                           validation_issues_json=?,
+                           review_status='needs_human_review'
+                       WHERE tenant_id=? AND case_id=? AND document_id=?""",
+                    (
+                        json.dumps(extracted_document) if extracted_document is not None else None,
+                        json.dumps(validation_issues),
+                        tenant_id,
+                        case_id,
+                        existing_id,
+                    ),
+                )
+                conn.execute(
+                    """INSERT INTO audit_events
+                       (tenant_id, case_id, actor, event_type, details_json)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (
+                        tenant_id,
+                        case_id,
+                        actor,
+                        "gemini_extraction_retry_completed",
+                        json.dumps({"document_id": existing_id, "sha256": sha256}),
+                    ),
+                )
+                refreshed = conn.execute(
+                    "SELECT * FROM uploaded_documents WHERE document_id=? AND tenant_id=?",
+                    (existing_id, tenant_id),
+                ).fetchone()
+                return _uploaded_document_public(refreshed), True
             return _uploaded_document_public(existing), True
 
         conn.execute(

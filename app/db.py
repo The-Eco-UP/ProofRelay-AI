@@ -88,6 +88,26 @@ def init_db() -> None:
                 details_json TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS uploaded_documents (
+                document_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                original_filename TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                sha256 TEXT NOT NULL,
+                storage_path TEXT NOT NULL,
+                declared_document_type TEXT NOT NULL DEFAULT 'unknown',
+                extraction_status TEXT NOT NULL,
+                review_status TEXT NOT NULL DEFAULT 'needs_human_review',
+                extracted_document_json TEXT,
+                validation_issues_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (tenant_id, case_id, sha256),
+                FOREIGN KEY (tenant_id, case_id)
+                    REFERENCES cases(tenant_id, case_id)
+            );
             """
         )
 
@@ -304,3 +324,147 @@ def get_audit_trail(tenant_id: str, case_id: str) -> list[dict[str, Any]] | None
 
 
 init_db()
+
+
+def _uploaded_document_public(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "document_id": row["document_id"],
+        "case_id": row["case_id"],
+        "original_filename": row["original_filename"],
+        "mime_type": row["mime_type"],
+        "size_bytes": row["size_bytes"],
+        "sha256": row["sha256"],
+        "declared_document_type": row["declared_document_type"],
+        "extraction_status": row["extraction_status"],
+        "review_status": row["review_status"],
+        "extracted_document": (
+            json.loads(row["extracted_document_json"])
+            if row["extracted_document_json"]
+            else None
+        ),
+        "validation_issues": json.loads(row["validation_issues_json"]),
+        "created_at": row["created_at"],
+    }
+
+
+def create_uploaded_document(
+    tenant_id: str,
+    case_id: str,
+    document_id: str,
+    original_filename: str,
+    mime_type: str,
+    size_bytes: int,
+    sha256: str,
+    storage_path: str,
+    declared_document_type: str,
+    extraction_status: str,
+    extracted_document: dict[str, Any] | None,
+    validation_issues: list[str],
+    actor: str,
+) -> tuple[dict[str, Any], bool]:
+    """Register a preserved upload; duplicates are idempotent within tenant and case."""
+    with _connect() as conn:
+        if not _case_row(conn, tenant_id, case_id):
+            raise ValueError("Case not found for the authenticated tenant.")
+        existing = conn.execute(
+            """SELECT * FROM uploaded_documents
+               WHERE tenant_id=? AND case_id=? AND sha256=?""",
+            (tenant_id, case_id, sha256),
+        ).fetchone()
+        if existing:
+            return _uploaded_document_public(existing), True
+
+        conn.execute(
+            """INSERT INTO uploaded_documents
+               (document_id, tenant_id, case_id, original_filename, mime_type,
+                size_bytes, sha256, storage_path, declared_document_type,
+                extraction_status, review_status, extracted_document_json,
+                validation_issues_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'needs_human_review', ?, ?)""",
+            (
+                document_id,
+                tenant_id,
+                case_id,
+                original_filename,
+                mime_type,
+                size_bytes,
+                sha256,
+                storage_path,
+                declared_document_type,
+                extraction_status,
+                json.dumps(extracted_document) if extracted_document is not None else None,
+                json.dumps(validation_issues),
+            ),
+        )
+        conn.execute(
+            """INSERT INTO audit_events
+               (tenant_id, case_id, actor, event_type, details_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                tenant_id,
+                case_id,
+                actor,
+                "source_document_uploaded",
+                json.dumps(
+                    {
+                        "document_id": document_id,
+                        "filename": original_filename,
+                        "sha256": sha256,
+                        "size_bytes": size_bytes,
+                        "extraction_status": extraction_status,
+                        "review_status": "needs_human_review",
+                    }
+                ),
+            ),
+        )
+        if extraction_status == "extracted":
+            event_type = "gemini_extraction_completed"
+        else:
+            event_type = "gemini_extraction_failed"
+        conn.execute(
+            """INSERT INTO audit_events
+               (tenant_id, case_id, actor, event_type, details_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                tenant_id,
+                case_id,
+                actor,
+                event_type,
+                json.dumps({"document_id": document_id, "validation_issues": validation_issues}),
+            ),
+        )
+        saved = conn.execute(
+            "SELECT * FROM uploaded_documents WHERE document_id=? AND tenant_id=?",
+            (document_id, tenant_id),
+        ).fetchone()
+        return _uploaded_document_public(saved), False
+
+
+def get_uploaded_documents(tenant_id: str, case_id: str) -> list[dict[str, Any]]:
+    """List intake records for a case owned by the tenant, without exposing storage paths."""
+    with _connect() as conn:
+        if not _case_row(conn, tenant_id, case_id):
+            return []
+        rows = conn.execute(
+            """SELECT * FROM uploaded_documents
+               WHERE tenant_id=? AND case_id=? ORDER BY created_at, document_id""",
+            (tenant_id, case_id),
+        ).fetchall()
+        return [_uploaded_document_public(row) for row in rows]
+
+
+def get_uploaded_document_record(
+    tenant_id: str, case_id: str, document_id: str
+) -> dict[str, Any] | None:
+    """Internal lookup for a tenant-owned original file; includes its private storage path."""
+    with _connect() as conn:
+        row = conn.execute(
+            """SELECT * FROM uploaded_documents
+               WHERE tenant_id=? AND case_id=? AND document_id=?""",
+            (tenant_id, case_id, document_id),
+        ).fetchone()
+        if not row:
+            return None
+        record = _uploaded_document_public(row)
+        record["storage_path"] = row["storage_path"]
+        return record

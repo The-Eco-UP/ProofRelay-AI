@@ -25,3 +25,7 @@ logs/
 .DS_Store
 .idea/
 .vscode/
+
+# Local uploaded source files (never commit supplier/customer documents)
+local_uploads/
+uploads/

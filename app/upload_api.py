@@ -10,11 +10,12 @@ import os
 import re
 import uuid
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
@@ -28,12 +29,20 @@ from app.document_intake import (
     validation_issues,
 )
 from app.intake_page import UPLOAD_PAGE
+from app.review_page import REVIEW_PAGE
 
 app = FastAPI(
     title="ProofRelay Evidence Intake",
     version="0.2.0",
     description="Local prototype upload and Gemini extraction API; not for production data.",
 )
+
+class FieldReviewRequest(BaseModel):
+    decision_status: Literal["accepted", "corrected", "rejected"]
+    reviewed_value: str | None = Field(default=None, max_length=2000)
+    reviewer_label: str = Field(min_length=2, max_length=80)
+    rationale: str = Field(min_length=5, max_length=1000)
+
 
 CASE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ALLOWED_DECLARED_TYPES = {
@@ -169,6 +178,61 @@ async def upload_document(
     if safe_error:
         response["extraction_error_type"] = safe_error
     return response
+
+
+@app.get("/cases/{case_id}/documents/{document_id}/review", response_class=HTMLResponse)
+async def document_review_page(case_id: str, document_id: str, request: Request) -> HTMLResponse:
+    tenant_id = _demo_tenant_for_request(request)
+    if not CASE_ID_PATTERN.fullmatch(case_id):
+        raise HTTPException(status_code=400, detail="Invalid case ID.")
+    if not db.get_document_review(tenant_id, case_id, document_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return HTMLResponse(REVIEW_PAGE)
+
+
+@app.get("/cases/{case_id}/documents/{document_id}/review-data")
+async def document_review_data(case_id: str, document_id: str, request: Request) -> dict:
+    tenant_id = _demo_tenant_for_request(request)
+    result = db.get_document_review(tenant_id, case_id, document_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return result
+
+
+@app.get("/cases/{case_id}/documents/{document_id}/review-events")
+async def document_review_events(case_id: str, document_id: str, request: Request) -> list[dict]:
+    tenant_id = _demo_tenant_for_request(request)
+    if not db.get_document_review(tenant_id, case_id, document_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return db.get_document_review_events(tenant_id, case_id, document_id)
+
+
+@app.put("/cases/{case_id}/documents/{document_id}/fields/{field_key}/review")
+async def review_document_field(
+    case_id: str,
+    document_id: str,
+    field_key: str,
+    payload: FieldReviewRequest,
+    request: Request,
+) -> dict:
+    tenant_id = _demo_tenant_for_request(request)
+    if not CASE_ID_PATTERN.fullmatch(case_id):
+        raise HTTPException(status_code=400, detail="Invalid case ID.")
+    if not db.get_document_review(tenant_id, case_id, document_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    try:
+        return db.review_document_field(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            document_id=document_id,
+            field_key=field_key,
+            decision_status=payload.decision_status,
+            reviewed_value=payload.reviewed_value,
+            reviewer_label=payload.reviewer_label,
+            rationale=payload.rationale,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/cases/{case_id}/documents/{document_id}/download")

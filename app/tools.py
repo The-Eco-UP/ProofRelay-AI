@@ -178,13 +178,21 @@ def list_case_intake_documents(case_id: str, tool_context: ToolContext) -> dict[
     if not case:
         return {"error": "Case not found for the authenticated organisation."}
     documents = db.get_uploaded_documents(tenant_id, case_id)
+    detailed_documents = []
+    for document in documents:
+        review = db.get_document_review(tenant_id, case_id, document["document_id"])
+        if review:
+            document["field_reviews"] = review["fields"]
+            document["review_status"] = review["review_status"]
+        detailed_documents.append(document)
     return {
         "case_id": case_id,
-        "documents": documents,
-        "count": len(documents),
+        "documents": detailed_documents,
+        "count": len(detailed_documents),
         "important_limit": (
-            "Uploaded files and Gemini-extracted fields remain unverified and are not "
-            "used by operational reconciliation until an authorised human review step exists."
+            "Gemini-extracted fields remain provisional until a reviewer accepts or corrects "
+            "them against the original. Even reviewed fields are not yet promoted into "
+            "operational reconciliation and do not establish document authenticity."
         ),
     }
 

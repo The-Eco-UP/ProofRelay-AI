@@ -169,6 +169,7 @@ async def upload_document(
         "document": record,
         "duplicate_upload": duplicate,
         "review_status": record["review_status"],
+        "review_url": f"/cases/{case_id}/documents/{record['document_id']}/review",
         "message": (
             "Original source preserved. Gemini fields are provisional and require human review."
             if extraction

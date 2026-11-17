@@ -39,7 +39,7 @@ Upload a test document to case `PR-000184`. Use the seeded values only for a syn
 - Dispatch note L-0087, 1,200 kg.
 - Goods receipt GRN-L-0087, 1,192 kg.
 
-## Voice test after upload
+## Retry after a temporary Gemini 5xx error\n\nIf an upload returns `extraction_status: failed` with `ServerError` / HTTP 503, the original file remains registered and preserved. Update to the latest branch containing model failover, restart the upload server, and upload the **same file again**. The primary extraction model is `gemini-3.8-flash`; on 500/502/503/504 it tries `gemini-3.5-flash-lite`. If the retry succeeds, the existing document record is updated rather than creating a second record. Review status stays `needs_human_review`.\n\nA 503 indicates temporary service unavailability/capacity, not a reason to keep changing API keys. If both models are unavailable, wait briefly and retry with exponential backoff; do not upload repeatedly in a rapid loop.\n\n## Voice test after upload
 
 In the ADK voice session, say:
 

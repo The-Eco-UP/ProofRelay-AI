@@ -57,7 +57,7 @@ Cloud Run / Secret Manager / Cloud Logging & Trace
 | Write-back | Permission-checked connector service | Disabled until separate human approval and audit event |
 | Audit | Append-only backend event writer | Read trail; never invent audit entries |
 
-## First milestone
+## Evidence intake service (feature branch: `feature/document-intake`)\n\n- Separate FastAPI upload service, bound to `127.0.0.1` for the local demo.\n- Browser upload page for PDF, XLSX, CSV and common raster images.\n- 15 MB per file, extension/signature checks and bounded parsing.\n- Original bytes stored locally with random storage name, SHA-256 checksum and owner-only file permissions.\n- Gemini structured output through the Google Gen AI SDK; spreadsheet and CSV extracts retain cell/row locators, PDF/image outputs must return page/region locators.\n- Every record stays `needs_human_review`; extraction does not write to operational evidence.\n- Local demo tenant only. Production identity, malware scanning, object storage and retention controls remain future work.\n\n## First milestone
 
 - One Gemini Live voice orchestrator.
 - Six narrow tools: case overview, evidence graph, deterministic compare, draft proof request, approval packet and audit trail.

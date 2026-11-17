@@ -77,7 +77,27 @@ adk web
 
 Open the local URL printed by ADK, select the `app` agent, allow microphone access and test with spoken instructions. Do not `cd app` before launching. The ADK web interface is for development and debugging, not the final production application.
 
-## 2. Voice demo script
+## 2. Local evidence intake (feature branch)
+
+This branch adds a **local-only** upload page and API for PDF, XLSX, CSV, PNG, JPG/JPEG and WEBP files (maximum 15 MB each). It preserves original bytes under the Git-ignored `local_uploads/` directory, calculates SHA-256, asks Gemini for schema-constrained field extraction and retains source page/cell/row references.
+
+Start a second Terminal from the repository root:
+
+```bash
+source .venv/bin/activate
+git fetch origin
+git checkout feature/document-intake
+git pull origin feature/document-intake
+python -m pip install -r requirements.txt
+uvicorn app.upload_api:app --host 127.0.0.1 --port 8765
+```
+
+Open `http://127.0.0.1:8765` and upload a synthetic test document to `PR-000184`. Keep the ADK voice service running in its own Terminal (normally port 8000). In the voice session, ask: “List the documents uploaded to PR-000184 and explain the extracted fields and source locations.”
+
+**Important:** Gemini output is provisional and all uploads are marked `needs_human_review`. Uploads do not enter the operational evidence table or affect reconciliation. Use synthetic or explicitly approved documents only: file content is sent to the Gemini Developer API. The upload service binds to localhost and uses the single local demo tenant; it is not a production partner upload endpoint. See [docs/DOCUMENT_INTAKE.md](docs/DOCUMENT_INTAKE.md).
+
+## 3. Voice demo script
+
 
 1. “ProofRelay, introduce yourself and explain what you can do.”
 2. “Open case PR-000184.”
@@ -90,7 +110,7 @@ Open the local URL printed by ADK, select the `app` agent, allow microphone acce
 
 Expected findings are the C-versus-B revision conflict and the 8 kg dispatch/receipt difference. The agent must not claim to know why the difference occurred.
 
-## 3. Test
+## 4. Test
 
 ```bash
 pytest -q
@@ -98,12 +118,12 @@ pytest -q
 
 GitHub Actions runs deterministic tests and Python compilation on pushes and pull requests to `main`.
 
-## 4. Implemented capabilities and boundaries
+## 5. Implemented capabilities and boundaries
 
 | Deck capability | First-milestone status |
 |---|---|
 | Gemini Live voice | ADK voice agent configured; live microphone/API test required |
-| Evidence intake | Seeded demo records only; real file intake is next |
+| Evidence intake | Local upload API on feature branch: PDF/XLSX/CSV/images, SHA-256, Gemini extraction and source locations; provisional fields only |
 | Operational evidence graph | Registered evidence nodes and case-to-evidence links |
 | Identity reconciliation | Tenant-scoped access boundary; cross-organisation matching is next |
 | Gap/contradiction engine | Deterministic missing-record, revision and quantity checks |
@@ -112,7 +132,7 @@ GitHub Actions runs deterministic tests and Python compilation on pushes and pul
 | Audit | Case audit-event creation and retrieval |
 | Multi-tenancy | Tenant ID must come from trusted session state; demo fallback is local-only |
 
-## 5. Repository structure
+## 6. Repository structure
 
 ```text
 ProofRelay-AI/
@@ -131,7 +151,7 @@ ProofRelay-AI/
 └── requirements.txt
 ```
 
-## 6. Next milestone — evidence intake
+## 7. Next milestone — human verification and controlled evidence promotion
 
 1. Preserve original PDF, XLSX, CSV or image bytes and calculate a SHA-256 checksum.
 2. Extract schema-defined fields and retain source locations (page, row or cell).

@@ -259,24 +259,47 @@ Return a structured extraction matching the supplied schema.
     else:
         parts.append(types.Part.from_bytes(data=data, mime_type=mime_type))
 
-    model = os.getenv("PROOFRELAY_EXTRACTION_MODEL", "gemini-3.8-flash")
+    primary_model = os.getenv("PROOFRELAY_EXTRACTION_MODEL", "gemini-3.8-flash")
+    # A different stable capacity pool may be available during a temporary 503.
+    fallback_model = os.getenv("PROOFRELAY_EXTRACTION_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+    models_to_try = [primary_model]
+    if fallback_model and fallback_model != primary_model:
+        models_to_try.append(fallback_model)
+
     client = genai.Client()
-    response = client.models.generate_content(
-        model=model,
-        contents=parts,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=DocumentExtraction,
-            temperature=0,
-        ),
-    )
+    last_error: Exception | None = None
+    response = None
+    selected_model = None
+    for model in models_to_try:
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=parts,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=DocumentExtraction,
+                    temperature=0,
+                ),
+            )
+            selected_model = model
+            break
+        except Exception as exc:
+            last_error = exc
+            # Only fail over on provider capacity/server errors. Authentication,
+            # validation and safety errors should be surfaced, not hidden by fallback.
+            if getattr(exc, "code", None) not in {500, 502, 503, 504}:
+                raise
+    if response is None:
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("No Gemini extraction model was attempted.")
 
     parsed = getattr(response, "parsed", None)
     if isinstance(parsed, DocumentExtraction):
         return parsed
     if parsed is not None:
         return DocumentExtraction.model_validate(parsed)
-    text = getattr(response, "text", None)
-    if not text:
-        raise ValueError("Gemini returned no structured extraction.")
-    return DocumentExtraction.model_validate_json(text)
+    response_text = getattr(response, "text", None)
+    if not response_text:
+        raise ValueError(f"Gemini model {selected_model} returned no structured extraction.")
+    return DocumentExtraction.model_validate_json(response_text)

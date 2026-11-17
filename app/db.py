@@ -235,6 +235,36 @@ def create_proof_request(
     with _connect() as conn:
         if not _case_row(conn, tenant_id, case_id):
             raise ValueError("Case not found for the authenticated tenant.")
+        requested_fields_json = json.dumps(cleaned_fields)
+        existing = conn.execute(
+            """SELECT id FROM proof_requests
+               WHERE tenant_id=? AND case_id=? AND recipient_org=?
+                 AND requested_fields_json=? AND purpose=? AND status='draft'
+               ORDER BY id DESC LIMIT 1""",
+            (
+                tenant_id,
+                case_id,
+                recipient_org.strip(),
+                requested_fields_json,
+                purpose.strip(),
+            ),
+        ).fetchone()
+        if existing:
+            request_id = int(existing["id"])
+            conn.execute(
+                """INSERT INTO audit_events
+                   (tenant_id, case_id, actor, event_type, details_json)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    tenant_id,
+                    case_id,
+                    created_by,
+                    "proof_request_duplicate_prevented",
+                    json.dumps({"request_id": request_id, "recipient_org": recipient_org}),
+                ),
+            )
+            return request_id
+
         cur = conn.execute(
             """INSERT INTO proof_requests
                (tenant_id, case_id, recipient_org, requested_fields_json,
@@ -244,7 +274,7 @@ def create_proof_request(
                 tenant_id,
                 case_id,
                 recipient_org.strip(),
-                json.dumps(cleaned_fields),
+                requested_fields_json,
                 purpose.strip(),
                 expires_at.strip(),
                 created_by,

@@ -193,8 +193,13 @@ def test_duplicate_source_can_recover_failed_extraction(tmp_path, monkeypatch):
     assert not duplicate
     assert first["extraction_status"] == "failed"
 
+    retry_base = {
+        **base,
+        "document_id": "doc-retry",
+        "validation_issues": ["Gemini-extracted values require human verification."],
+    }
     retry, duplicate = db.create_uploaded_document(
-        **{**base, "document_id": "doc-retry"},
+        **retry_base,
         extraction_status="extracted",
         extracted_document={
             "document_type": "purchase_order",
@@ -203,7 +208,6 @@ def test_duplicate_source_can_recover_failed_extraction(tmp_path, monkeypatch):
             "quantity_value": 1200,
             "quantity_unit": "kg",
         },
-        validation_issues=["Gemini-extracted values require human verification."],
     )
     assert duplicate
     assert retry["document_id"] == "doc-failed"

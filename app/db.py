@@ -804,3 +804,33 @@ def get_document_review_events(
             (tenant_id, case_id, document_id),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+def _backfill_existing_document_reviews() -> None:
+    """Seed review rows for successful uploads created before field review was introduced."""
+    with _connect() as conn:
+        rows = conn.execute(
+            """SELECT tenant_id, case_id, document_id, extracted_document_json
+               FROM uploaded_documents
+               WHERE extraction_status='extracted'
+                 AND extracted_document_json IS NOT NULL"""
+        ).fetchall()
+        for row in rows:
+            count = conn.execute(
+                """SELECT COUNT(*) AS count FROM document_field_reviews
+                   WHERE tenant_id=? AND case_id=? AND document_id=?""",
+                (row["tenant_id"], row["case_id"], row["document_id"]),
+            ).fetchone()["count"]
+            if int(count) == 0:
+                _seed_field_review_rows(
+                    conn,
+                    row["tenant_id"],
+                    row["case_id"],
+                    row["document_id"],
+                    json.loads(row["extracted_document_json"]),
+                )
+
+
+# Existing successful uploads are backfilled at app startup. INSERT OR IGNORE in
+# _seed_field_review_rows makes this safe to run repeatedly without changing decisions.
+_backfill_existing_document_reviews()

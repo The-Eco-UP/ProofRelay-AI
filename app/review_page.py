@@ -53,6 +53,10 @@ a{color:#8dbbff}
 <p class="small">Each decision requires a rationale. Decisions are appended to the audit trail. Accepting a field does not authenticate the issuer, certify document authenticity, or approve the case.</p>
 </section>
 <section class="panel">
+<h2>Extraction warnings</h2>
+<div id="warnings" class="small">Loading validation warnings…</div>
+</section>
+<section class="panel">
 <h2>Extracted fields</h2>
 <p>Review one field at a time. “Accept” retains the extracted value; “Correct” stores your edited value; “Reject” marks the extraction unusable.</p>
 <div id="fields">Loading fields…</div>
@@ -83,6 +87,10 @@ async function load(){
  ];
  for(const [label,value] of metadata){const card=el('div');card.append(el('div','k',label),el('div','v',String(value??'—')));document.getElementById('metadata').append(card);}
  const link=document.getElementById('original-link');link.href=base+'/download';link.textContent='Open original: '+data.original_filename;
+ const warnings=document.getElementById('warnings');warnings.replaceChildren();
+ if(data.validation_issues && data.validation_issues.length){
+  for(const issue of data.validation_issues){const row=el('p',null,'• '+issue);warnings.append(row);}
+ }else{warnings.textContent='No extraction warnings were recorded. Human review is still required.';}
  const container=document.getElementById('fields');container.replaceChildren();
  if(!data.fields.length){container.append(el('p',null,'No structured fields are available. Review the original file manually; extraction may have failed.'));return;}
  for(const field of data.fields){

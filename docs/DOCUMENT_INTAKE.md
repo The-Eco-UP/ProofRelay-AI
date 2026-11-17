@@ -72,3 +72,28 @@ The agent calls `list_case_intake_documents`. It must state that every Gemini-ex
 2. Field-level accept/correct/reject with reviewer identity, timestamp and rationale.
 3. Only accepted fields can enter the evidence graph.
 4. Extend extraction evaluation across multiple realistic document layouts and 100 seeded cases.
+
+
+## Milestone 3 — Human verification console (feature branch)
+
+After a successful upload, the JSON response contains `review_url`; open it to review the extracted fields. The page is also available at:
+
+`/cases/{case_id}/documents/{document_id}/review`
+
+The review console displays document metadata, a link to the preserved original, extracted values, source locators and model notes. For each field, a reviewer can:
+
+- **Accept** the extracted raw value.
+- **Correct** it by entering a replacement value.
+- **Reject** it as unsupported or incorrect.
+
+Every decision requires a reviewer label and a rationale. Decisions are stored in the current field state and an append-only review event table; they also produce case audit events. Field review remains separate from operational evidence.
+
+Review statuses:
+- `needs_human_review`: no decisions recorded yet.
+- `review_in_progress`: at least one field is pending.
+- `fields_reviewed_with_rejections`: all fields have a decision and at least one was rejected.
+- `fields_reviewed_not_promoted`: all fields were accepted or corrected. This does not mean the document issuer/authenticity is verified.
+
+**Prototype security limitation:** the review console is local-loopback-only. The reviewer label is self-entered and is not a verified login or electronic signature. Do not expose this endpoint to the internet or treat it as a production authorisation control.
+
+**No automatic promotion:** even when all extracted fields have been accepted/corrected, they are not inserted into the operational evidence table. Controlled promotion with role-based authorisation and source provenance is the next milestone.

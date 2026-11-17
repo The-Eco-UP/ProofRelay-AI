@@ -467,6 +467,13 @@ def create_uploaded_document(
                         json.dumps({"document_id": existing_id, "sha256": sha256}),
                     ),
                 )
+                conn.execute(
+                    """DELETE FROM document_field_reviews
+                       WHERE tenant_id=? AND case_id=? AND document_id=?""",
+                    (tenant_id, case_id, existing_id),
+                )
+                if extracted_document is not None:
+                    _seed_field_review_rows(conn, tenant_id, case_id, existing_id, extracted_document)
                 refreshed = conn.execute(
                     "SELECT * FROM uploaded_documents WHERE document_id=? AND tenant_id=?",
                     (existing_id, tenant_id),
@@ -533,6 +540,8 @@ def create_uploaded_document(
                 json.dumps({"document_id": document_id, "validation_issues": validation_issues}),
             ),
         )
+        if extracted_document is not None:
+            _seed_field_review_rows(conn, tenant_id, case_id, document_id, extracted_document)
         saved = conn.execute(
             "SELECT * FROM uploaded_documents WHERE document_id=? AND tenant_id=?",
             (document_id, tenant_id),

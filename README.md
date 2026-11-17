@@ -54,20 +54,12 @@ source .venv/bin/activate        # macOS/Linux
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 
-# Keep your secret in ignored app/.env, never in a committed file.
+# Create the local environment file, then set the secret with the helper.
 cp .env.example app/.env
-nano app/.env
+python scripts/set_gemini_key.py
 ```
 
-In `app/.env`, replace the placeholder with your Gemini API key:
-
-```env
-GOOGLE_API_KEY=your_new_key_here
-PROOFRELAY_LIVE_MODEL=gemini-3.8-live
-PROOFRELAY_VOICE_NAME=Kore
-DEMO_MODE=true
-PROOFRELAY_DB_PATH=./proofrelay.db
-```
+The helper checks that `app/.env` is ignored by Git, prompts for the key without echoing it, removes any old misplaced Gemini key alias, and writes the new key with owner-only file permissions. It does not print the key.
 
 Keep the API key on the Python server. Never place it in browser JavaScript, source code, GitHub Actions logs or a committed file. The `.gitignore` excludes `.env` files. For deployment, store the key as a platform secret.
 

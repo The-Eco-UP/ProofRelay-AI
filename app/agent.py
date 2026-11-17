@@ -20,6 +20,7 @@ from app.tools import (
     get_audit_trail,
     get_case_overview,
     get_evidence_graph,
+    list_case_intake_documents,
     prepare_approval_packet,
 )
 
@@ -127,6 +128,7 @@ root_agent = Agent(
     tools=[
         get_case_overview,
         get_evidence_graph,
+        list_case_intake_documents,
         compare_case_evidence,
         draft_proof_request,
         prepare_approval_packet,

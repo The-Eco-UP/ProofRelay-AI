@@ -10,9 +10,11 @@ Demonstrate the first voice loop from the ECO-UP deck using Gemini Live speech-t
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
-# Add GOOGLE_API_KEY to .env
-adk web .
+cp .env.example app/.env
+# Add GOOGLE_API_KEY to app/.env; do not commit the file.
+export SSL_CERT_FILE="$(python -m certifi)"
+cd app
+adk web
 ```
 
 Open ADK's local URL, select `app`, enable your microphone and test headphones/speaker output.

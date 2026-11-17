@@ -77,14 +77,13 @@ Set the CA bundle for local audio/video testing:
 export SSL_CERT_FILE="$(python -m certifi)"
 ```
 
-Launch ADK from the agent package directory:
+Launch the ADK development interface from the repository root (the directory that contains the `app/` folder):
 
 ```bash
-cd app
 adk web
 ```
 
-Open the local URL printed by ADK, select the ProofRelay agent, allow microphone access and test with spoken instructions. The ADK web interface is for development and debugging, not the final production application.
+Open the local URL printed by ADK, select the `app` agent, allow microphone access and test with spoken instructions. Do not `cd app` before launching. The ADK web interface is for development and debugging, not the final production application.
 
 ## 2. Voice demo script
 

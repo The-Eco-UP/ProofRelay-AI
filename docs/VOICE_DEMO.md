@@ -13,7 +13,7 @@ pip install -r requirements.txt
 cp .env.example app/.env
 # Add GOOGLE_API_KEY to app/.env; do not commit the file.
 export SSL_CERT_FILE="$(python -m certifi)"
-cd app
+# Run from the repository root (the directory containing app/)
 adk web
 ```
 

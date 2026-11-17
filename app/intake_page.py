@@ -58,6 +58,11 @@ form.addEventListener('submit',async (event)=>{
     const response=await fetch('/cases/'+encodeURIComponent(caseId)+'/documents',{method:'POST',body:data});
     const payload=await response.json(); result.textContent=JSON.stringify(payload,null,2);
     if(!response.ok) result.textContent='Upload failed ('+response.status+')\n'+result.textContent;
+    if(response.ok && payload.review_url){
+      const link=document.createElement('a'); link.href=payload.review_url;
+      link.textContent='Open field-by-field human review'; link.target='_blank'; link.rel='noopener';
+      result.after(link);
+    }
   } catch(error) { result.textContent='Upload error: '+error.message; }
   finally { button.disabled=false; }
 });

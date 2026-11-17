@@ -113,7 +113,7 @@ def draft_proof_request(
         expires_at: ISO-8601 expiry with timezone, e.g. 2026-11-20T18:00:00+05:30.
     """
     tenant_id, user_id = _identity(tool_context)
-    request_id = db.create_proof_request(
+    request_id, reused = db.create_proof_request(
         tenant_id=tenant_id,
         case_id=case_id,
         recipient_org=recipient_organisation,
@@ -124,10 +124,15 @@ def draft_proof_request(
     )
     return {
         "request_id": request_id,
-        "status": "draft",
+        "status": "existing_draft_reused" if reused else "draft",
         "recipient_organisation": recipient_organisation,
         "requested_fields": requested_fields,
-        "message": "Draft created. An authorised user must review and send it.",
+        "message": (
+            "An identical pending draft already exists; it was reused to prevent a duplicate. "
+            "An authorised user must review and send it."
+            if reused
+            else "Draft created. An authorised user must review and send it."
+        ),
     }
 
 

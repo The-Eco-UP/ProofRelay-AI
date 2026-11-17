@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 
 from dotenv import load_dotenv
+from pathlib import Path
 
-load_dotenv()
+# Load the ignored local secret file regardless of the directory used to launch ADK.
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 from google.adk.agents import Agent
 from google.adk.models.google_llm import Gemini

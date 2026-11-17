@@ -108,6 +108,40 @@ def init_db() -> None:
                 FOREIGN KEY (tenant_id, case_id)
                     REFERENCES cases(tenant_id, case_id)
             );
+
+            CREATE TABLE IF NOT EXISTS document_field_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                document_id TEXT NOT NULL,
+                field_key TEXT NOT NULL,
+                field_label TEXT NOT NULL,
+                raw_value TEXT NOT NULL,
+                normalized_value TEXT,
+                source_location TEXT NOT NULL,
+                model_note TEXT,
+                decision_status TEXT NOT NULL DEFAULT 'pending',
+                reviewed_value TEXT,
+                reviewer_label TEXT,
+                rationale TEXT,
+                reviewed_at TEXT,
+                UNIQUE (tenant_id, case_id, document_id, field_key),
+                FOREIGN KEY (document_id) REFERENCES uploaded_documents(document_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS document_field_review_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                document_id TEXT NOT NULL,
+                field_key TEXT NOT NULL,
+                decision_status TEXT NOT NULL,
+                original_value TEXT NOT NULL,
+                reviewed_value TEXT,
+                reviewer_label TEXT NOT NULL,
+                rationale TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             """
         )
 
@@ -534,3 +568,226 @@ def get_uploaded_document_record(
         record = _uploaded_document_public(row)
         record["storage_path"] = row["storage_path"]
         return record
+
+
+def _seed_field_review_rows(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    case_id: str,
+    document_id: str,
+    extracted_document: dict[str, Any],
+) -> None:
+    """Create review rows for every primitive extraction field, retaining source locators."""
+    source_fields = extracted_document.get("fields") or []
+    by_key: dict[str, dict[str, Any]] = {}
+    aliases = {
+        "po_number": "document_reference",
+        "purchase_order_number": "document_reference",
+        "document_number": "document_reference",
+        "quantity": "quantity_value",
+        "qty": "quantity_value",
+        "unit": "quantity_unit",
+        "revision_number": "revision",
+        "date": "document_date",
+        "supplier": "supplier_name",
+        "buyer": "buyer_name",
+        "carrier": "carrier_name",
+    }
+    for item in source_fields:
+        if not isinstance(item, dict):
+            continue
+        raw_name = str(item.get("field_name", "")).strip().lower()
+        normalized_name = "_".join(raw_name.replace("-", " ").split())
+        canonical = aliases.get(normalized_name, normalized_name)
+        if canonical:
+            by_key[canonical] = item
+
+    primary_keys = (
+        "document_type", "document_reference", "revision", "supplier_name",
+        "buyer_name", "carrier_name", "material_id", "shipment_id",
+        "quantity_value", "quantity_unit", "document_date",
+    )
+    candidates: dict[str, tuple[str, str, str | None, str | None]] = {}
+    for key in primary_keys:
+        value = extracted_document.get(key)
+        if value is None:
+            continue
+        source = by_key.get(key, {})
+        raw_value = str(source.get("raw_value", value))
+        normalized_value = source.get("normalized_value")
+        location = str(source.get("source_location") or "Not supplied by extractor — inspect original manually")
+        note = source.get("note")
+        candidates[key] = (raw_value, location, str(normalized_value) if normalized_value is not None else None, str(note) if note else None)
+
+    for key, item in by_key.items():
+        if key in candidates or key in primary_keys:
+            continue
+        raw_value = str(item.get("raw_value", ""))
+        if not raw_value:
+            continue
+        location = str(item.get("source_location") or "Not supplied by extractor — inspect original manually")
+        normalized = item.get("normalized_value")
+        note = item.get("note")
+        candidates[key] = (
+            raw_value,
+            location,
+            str(normalized) if normalized is not None else None,
+            str(note) if note else None,
+        )
+
+    for key, (raw_value, location, normalized, note) in candidates.items():
+        label = key.replace("_", " ").title()
+        conn.execute(
+            """INSERT OR IGNORE INTO document_field_reviews
+               (tenant_id, case_id, document_id, field_key, field_label,
+                raw_value, normalized_value, source_location, model_note)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (tenant_id, case_id, document_id, key, label, raw_value, normalized, location, note),
+        )
+
+
+def _document_field_review_public(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "field_key": row["field_key"],
+        "field_label": row["field_label"],
+        "raw_value": row["raw_value"],
+        "normalized_value": row["normalized_value"],
+        "source_location": row["source_location"],
+        "model_note": row["model_note"],
+        "decision_status": row["decision_status"],
+        "reviewed_value": row["reviewed_value"],
+        "reviewer_label": row["reviewer_label"],
+        "rationale": row["rationale"],
+        "reviewed_at": row["reviewed_at"],
+    }
+
+
+def get_document_review(
+    tenant_id: str, case_id: str, document_id: str
+) -> dict[str, Any] | None:
+    """Return document metadata plus field-level review states for a tenant-owned upload."""
+    with _connect() as conn:
+        document = conn.execute(
+            """SELECT * FROM uploaded_documents
+               WHERE tenant_id=? AND case_id=? AND document_id=?""",
+            (tenant_id, case_id, document_id),
+        ).fetchone()
+        if not document:
+            return None
+        rows = conn.execute(
+            """SELECT * FROM document_field_reviews
+               WHERE tenant_id=? AND case_id=? AND document_id=?
+               ORDER BY id""",
+            (tenant_id, case_id, document_id),
+        ).fetchall()
+        result = _uploaded_document_public(document)
+        result["fields"] = [_document_field_review_public(row) for row in rows]
+        return result
+
+
+def review_document_field(
+    tenant_id: str,
+    case_id: str,
+    document_id: str,
+    field_key: str,
+    decision_status: str,
+    reviewed_value: str | None,
+    reviewer_label: str,
+    rationale: str,
+) -> dict[str, Any]:
+    """Record a human field decision and append an immutable review event."""
+    allowed = {"accepted", "corrected", "rejected"}
+    if decision_status not in allowed:
+        raise ValueError("Decision must be accepted, corrected or rejected.")
+    if not reviewer_label.strip() or len(reviewer_label.strip()) > 80:
+        raise ValueError("Reviewer label is required and must be 80 characters or fewer.")
+    if not rationale.strip() or len(rationale.strip()) < 5 or len(rationale.strip()) > 1000:
+        raise ValueError("A review rationale of 5 to 1000 characters is required.")
+    if decision_status == "corrected" and (reviewed_value is None or not reviewed_value.strip()):
+        raise ValueError("A corrected value is required for a corrected decision.")
+    with _connect() as conn:
+        row = conn.execute(
+            """SELECT * FROM document_field_reviews
+               WHERE tenant_id=? AND case_id=? AND document_id=? AND field_key=?""",
+            (tenant_id, case_id, document_id, field_key),
+        ).fetchone()
+        if not row:
+            raise ValueError("Review field not found for this document.")
+        final_value = None
+        if decision_status == "accepted":
+            final_value = row["raw_value"]
+        elif decision_status == "corrected":
+            final_value = reviewed_value.strip()
+        conn.execute(
+            """INSERT INTO document_field_review_events
+               (tenant_id, case_id, document_id, field_key, decision_status,
+                original_value, reviewed_value, reviewer_label, rationale)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                tenant_id, case_id, document_id, field_key, decision_status,
+                row["raw_value"], final_value, reviewer_label.strip(), rationale.strip(),
+            ),
+        )
+        conn.execute(
+            """UPDATE document_field_reviews
+               SET decision_status=?, reviewed_value=?, reviewer_label=?,
+                   rationale=?, reviewed_at=CURRENT_TIMESTAMP
+               WHERE id=?""",
+            (
+                decision_status, final_value, reviewer_label.strip(), rationale.strip(), row["id"],
+            ),
+        )
+        statuses = conn.execute(
+            """SELECT decision_status FROM document_field_reviews
+               WHERE tenant_id=? AND case_id=? AND document_id=?""",
+            (tenant_id, case_id, document_id),
+        ).fetchall()
+        values = [item["decision_status"] for item in statuses]
+        if not values or any(value == "pending" for value in values):
+            document_status = "review_in_progress"
+        elif any(value == "rejected" for value in values):
+            document_status = "fields_reviewed_with_rejections"
+        else:
+            document_status = "fields_reviewed_not_promoted"
+        conn.execute(
+            """UPDATE uploaded_documents SET review_status=?
+               WHERE tenant_id=? AND case_id=? AND document_id=?""",
+            (document_status, tenant_id, case_id, document_id),
+        )
+        conn.execute(
+            """INSERT INTO audit_events
+               (tenant_id, case_id, actor, event_type, details_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                tenant_id, case_id, reviewer_label.strip(), "document_field_reviewed",
+                json.dumps({
+                    "document_id": document_id,
+                    "field_key": field_key,
+                    "decision_status": decision_status,
+                    "original_value": row["raw_value"],
+                    "reviewed_value": final_value,
+                    "rationale": rationale.strip(),
+                    "reviewer_label_is_not_authenticated_identity": True,
+                }),
+            ),
+        )
+        saved = conn.execute(
+            """SELECT * FROM document_field_reviews WHERE id=?""", (row["id"],)
+        ).fetchone()
+        return _document_field_review_public(saved)
+
+
+def get_document_review_events(
+    tenant_id: str, case_id: str, document_id: str
+) -> list[dict[str, Any]]:
+    """Return append-only field-review decisions for the document."""
+    with _connect() as conn:
+        rows = conn.execute(
+            """SELECT field_key, decision_status, original_value, reviewed_value,
+                      reviewer_label, rationale, created_at
+               FROM document_field_review_events
+               WHERE tenant_id=? AND case_id=? AND document_id=?
+               ORDER BY id""",
+            (tenant_id, case_id, document_id),
+        ).fetchall()
+        return [dict(row) for row in rows]

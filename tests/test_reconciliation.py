@@ -82,3 +82,26 @@ def test_proof_request_draft_is_created_without_external_send():
     assert isinstance(request_id, int)
     events = db.get_audit_trail(db.DEMO_TENANT, "PR-000184")
     assert any(event["event_type"] == "proof_request_drafted" for event in events)
+
+def test_duplicate_pending_proof_request_reuses_existing_draft():
+    first = db.create_proof_request(
+        tenant_id=db.DEMO_TENANT,
+        case_id="PR-000184",
+        recipient_org="supplier-L-0087",
+        requested_fields=["current_certificate_revision", "supporting_certificate"],
+        purpose="Resolve the PO/certificate revision conflict",
+        expires_at="2030-11-20T18:00:00+05:30",
+        created_by="test-user",
+    )
+    second = db.create_proof_request(
+        tenant_id=db.DEMO_TENANT,
+        case_id="PR-000184",
+        recipient_org="supplier-L-0087",
+        requested_fields=["current_certificate_revision", "supporting_certificate"],
+        purpose="Resolve the PO/certificate revision conflict",
+        expires_at="2030-11-21T18:00:00+05:30",
+        created_by="test-user",
+    )
+    assert first == second
+    events = db.get_audit_trail(db.DEMO_TENANT, "PR-000184")
+    assert any(event["event_type"] == "proof_request_duplicate_prevented" for event in events)

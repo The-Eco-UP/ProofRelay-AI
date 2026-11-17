@@ -159,6 +159,31 @@ def prepare_approval_packet(
     }
 
 
+def list_case_intake_documents(case_id: str, tool_context: ToolContext) -> dict[str, Any]:
+    """List source files uploaded to the intake register for a case.
+
+    Extracted fields are provisional and must be checked against the preserved original.
+    These files are not yet added to the operational evidence graph or reconciliation.
+
+    Args:
+        case_id: The case reference, for example PR-000184.
+    """
+    tenant_id, _ = _identity(tool_context)
+    case = db.get_case(tenant_id, case_id)
+    if not case:
+        return {"error": "Case not found for the authenticated organisation."}
+    documents = db.get_uploaded_documents(tenant_id, case_id)
+    return {
+        "case_id": case_id,
+        "documents": documents,
+        "count": len(documents),
+        "important_limit": (
+            "Uploaded files and Gemini-extracted fields remain unverified and are not "
+            "used by operational reconciliation until an authorised human review step exists."
+        ),
+    }
+
+
 def get_audit_trail(case_id: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read the audit events for a case visible to the authenticated tenant.
 

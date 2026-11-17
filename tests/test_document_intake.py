@@ -122,3 +122,93 @@ def test_uploaded_docs_do_not_enter_operational_evidence_until_review(tmp_path, 
     )
     after = len(db.get_evidence(db.DEMO_TENANT, "PR-000184"))
     assert before == after
+
+
+def test_gemini_extraction_falls_back_on_transient_503(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app import document_intake
+
+    calls = []
+
+    class SimulatedUnavailable(Exception):
+        code = 503
+
+    class FakeModels:
+        def generate_content(self, *, model, contents, config):
+            calls.append(model)
+            if model == "gemini-3.8-flash":
+                raise SimulatedUnavailable("temporary capacity issue")
+            return SimpleNamespace(
+                parsed=DocumentExtraction(
+                    document_type="purchase_order",
+                    document_reference="PO-REV-C",
+                    revision="C",
+                    quantity_value=1200,
+                    quantity_unit="kg",
+                ),
+                text=None,
+            )
+
+    class FakeClient:
+        models = FakeModels()
+
+    monkeypatch.setenv("PROOFRELAY_EXTRACTION_MODEL", "gemini-3.8-flash")
+    monkeypatch.setenv("PROOFRELAY_EXTRACTION_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(document_intake.genai, "Client", lambda: FakeClient())
+
+    result = document_intake.extract_document_with_gemini(
+        b"Field,Value\\nPO Number,PO-REV-C\\n",
+        "purchase_order.csv",
+        "text/csv",
+        "purchase_order",
+    )
+
+    assert calls == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    assert result.document_reference == "PO-REV-C"
+    assert result.revision == "C"
+
+
+def test_duplicate_source_can_recover_failed_extraction(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "intake-retry.sqlite"))
+    db.init_db()
+
+    base = dict(
+        tenant_id=db.DEMO_TENANT,
+        case_id="PR-000184",
+        document_id="doc-failed",
+        original_filename="po.csv",
+        mime_type="text/csv",
+        size_bytes=40,
+        sha256="c" * 64,
+        storage_path=str(tmp_path / "po.csv"),
+        declared_document_type="purchase_order",
+        validation_issues=["Gemini extraction did not complete."],
+        actor="test-user",
+    )
+    first, duplicate = db.create_uploaded_document(
+        **base,
+        extraction_status="failed",
+        extracted_document=None,
+    )
+    assert not duplicate
+    assert first["extraction_status"] == "failed"
+
+    retry, duplicate = db.create_uploaded_document(
+        **{**base, "document_id": "doc-retry"},
+        extraction_status="extracted",
+        extracted_document={
+            "document_type": "purchase_order",
+            "document_reference": "PO-REV-C",
+            "revision": "C",
+            "quantity_value": 1200,
+            "quantity_unit": "kg",
+        },
+        validation_issues=["Gemini-extracted values require human verification."],
+    )
+    assert duplicate
+    assert retry["document_id"] == "doc-failed"
+    assert retry["extraction_status"] == "extracted"
+    assert retry["review_status"] == "needs_human_review"
+    assert retry["extracted_document"]["document_reference"] == "PO-REV-C"
+    events = db.get_audit_trail(db.DEMO_TENANT, "PR-000184")
+    assert any(event["event_type"] == "gemini_extraction_retry_completed" for event in events)

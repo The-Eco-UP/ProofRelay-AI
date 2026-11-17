@@ -70,7 +70,7 @@ def test_reconciliation_reports_missing_required_evidence():
 
 
 def test_proof_request_draft_is_created_without_external_send():
-    request_id = db.create_proof_request(
+    request_id, reused = db.create_proof_request(
         tenant_id=db.DEMO_TENANT,
         case_id="PR-000184",
         recipient_org="supplier-L-0087",
@@ -80,11 +80,12 @@ def test_proof_request_draft_is_created_without_external_send():
         created_by="test-user",
     )
     assert isinstance(request_id, int)
+    assert not reused
     events = db.get_audit_trail(db.DEMO_TENANT, "PR-000184")
     assert any(event["event_type"] == "proof_request_drafted" for event in events)
 
 def test_duplicate_pending_proof_request_reuses_existing_draft():
-    first = db.create_proof_request(
+    first, first_reused = db.create_proof_request(
         tenant_id=db.DEMO_TENANT,
         case_id="PR-000184",
         recipient_org="supplier-L-0087",
@@ -93,7 +94,7 @@ def test_duplicate_pending_proof_request_reuses_existing_draft():
         expires_at="2030-11-20T18:00:00+05:30",
         created_by="test-user",
     )
-    second = db.create_proof_request(
+    second, second_reused = db.create_proof_request(
         tenant_id=db.DEMO_TENANT,
         case_id="PR-000184",
         recipient_org="supplier-L-0087",
@@ -103,5 +104,7 @@ def test_duplicate_pending_proof_request_reuses_existing_draft():
         created_by="test-user",
     )
     assert first == second
+    assert not first_reused
+    assert second_reused
     events = db.get_audit_trail(db.DEMO_TENANT, "PR-000184")
     assert any(event["event_type"] == "proof_request_duplicate_prevented" for event in events)
